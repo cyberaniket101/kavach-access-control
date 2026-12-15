@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.pdf binary
 *.png binary
+
+# Language statistics on GitHub: the paper is documentation, not code
+paper/** linguist-documentation
+*.tex linguist-documentation

@@ -93,7 +93,14 @@ def chain_env(kind: str, rpc_url: str, chain_id: int, deployer_key: str, *, time
     env = Env(kind=kind, container=c, chain=chain, gov=gov, timelock=timelock, settle=settle,
               holder_transfer=holder_transfer, as_key=lambda acct: handle(acct.key.hex()), id_base=id_base)
     if automine:
-        # a dev chain that only mines when a transaction arrives does not advance its clock
-        # on its own: mine one empty block after waiting so the next simulation sees the time
-        env.after_wait = lambda: chain.r.w3.provider.make_request("evm_mine", [])
+        # A development chain gives each new block a timestamp at least one second after the
+        # previous one, so a burst of transactions pushes chain time ahead of the wall clock
+        # and a wall-clock wait no longer guarantees that a timelock has passed. Advance the
+        # chain clock explicitly by the timelock, then mine a block so the next call sees it.
+        def advance() -> None:
+            rpc = chain.r.w3.provider.make_request
+            rpc("evm_increaseTime", [timelock + 1])
+            rpc("evm_mine", [])
+
+        env.after_wait = advance
     return env, deployment
