@@ -1,0 +1,517 @@
+\documentclass[10pt,twocolumn]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{mathptmx}
+\usepackage[scaled=0.9]{helvet}
+\usepackage{courier}
+\usepackage[margin=0.75in,columnsep=0.25in]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{algorithm}
+\usepackage[noend]{algpseudocode}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{balance}
+\setlength{\parskip}{0pt}
+\setlength{\textfloatsep}{10pt plus 2pt minus 2pt}
+\setlength{\belowcaptionskip}{5pt}
+\renewcommand{\arraystretch}{1.08}
+\newcommand{\ok}{\checkmark}
+\newcommand{\miss}{--}
+\newcommand{\concat}{\,\|\,}
+\algrenewcommand\algorithmicrequire{\textbf{Input:}}
+\algrenewcommand\algorithmicensure{\textbf{Output:}}
+
+\title{\vspace{-1.2em}\textbf{KAVACH: Separating Advisory AI from Authority in\\Blockchain-Anchored Access Control and Asset Integrity}}
+\author{Aniket Chikse\\[2pt]\normalsize Independent Researcher\\\normalsize\texttt{aniket@voiceguardai.co}}
+\date{}
+
+\raggedbottom
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Identity and asset systems usually put policy evaluation, storage administration and audit logging under one control plane, so a single compromise can change a decision and the record of it. Learned risk scores make this worse when a score can grant access. We present KAVACH, an architecture and prototype that separates \emph{perception} (NETRA, a behavioural risk scorer), \emph{decision} (KAP, a policy-first access protocol), \emph{authority} (smart contracts on a permissioned EVM chain) and \emph{evidence} (QIL, layered hashes that anchor encrypted asset versions and sealed audit batches). Risk can only restrict: a higher score never enlarges the set of permitted actions or overrides a policy denial. A randomized property test checks 2.02 million decisions without a violation and detects all three seeded faults. A tamper replay shows that the full ladder detects all seven asset-tampering classes without false alarms, that a single content hash misses metadata and manifest edits, that anchored seals expose log rewrites a bare hash chain accepts, and that the unsealed log tail is unprotected. One 88-step scenario gave the same outcome at every shared step on an in-memory model, a development chain and a four-validator Besu QBFT network; building it exposed defects that component tests had missed, including a recovery-threshold bypass. Sealing continued with one validator stopped, halted without quorum and resumed without loss. On a synthetic workload with overlapping benign and attack behaviour, the hybrid scorer has a PR-AUC of $0.760 \pm 0.023$ over ten seeds against $0.733$ for Isolation Forest alone, but recalls only 39\% of slow insider windows at a 1\% false-positive budget. Verification costs about 1.7\,ms per MiB, a policy decision under 3\,\textmu s, and a sealed 500-event batch about 146k gas, confirmed in about one second. We state the limits of each result, including the lack of real enterprise data.
+\end{abstract}
+
+\noindent\textbf{Keywords:} access control, blockchain, tamper-evident logging, anomaly detection, insider threat, smart contracts, zero trust
+
+\section{Introduction}
+Organizations that hold sensitive engineering data, credentials and ownership records need two things after a compromise: the damage must be bounded, and the evidence must still be usable. Conventional identity and access management concentrates policy, databases and logs under common administrative authority. An attacker with enough control over that plane can change a permission and rewrite the log entry that would have exposed the change. Moving state to a blockchain does not solve this by itself, because a ledger faithfully stores a false statement submitted by an authorized but compromised component.
+
+A second trend adds a new risk. Behavioural analytics are now routinely attached to access decisions, and in many designs the model's output feeds directly into authorization. A scorer that can raise \emph{or lower} the bar becomes an attack surface: an adversary who can evade, poison or impersonate the model obtains access that policy alone would have refused \cite{sommer2010,arp2022}.
+
+KAVACH is built on the classical principles of separation of privilege and fail-safe defaults \cite{saltzer1975}, applied to a system that includes a learned component. It assigns each capability to a different component and gives each component only what that capability needs:
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item \textbf{Perception.} NETRA estimates behavioural risk. It holds no keys and has no write path to authority state.
+\item \textbf{Decision.} The KAVACH Adaptive Access Protocol (KAP) evaluates deterministic policy first. The risk score only selects how restrictive the response to an already permitted request is.
+\item \textbf{Authority.} Smart contracts re-validate critical state transitions (identity status, asset transfer, key recovery) at execution time and require independent signatures for sensitive ones.
+\item \textbf{Evidence.} The Quad-Hash Integrity Ladder (QIL) binds encrypted content, a storage manifest and metadata to an on-chain anchor per asset version, and seals batches of audit events under on-chain Merkle roots.
+\end{itemize}
+
+\paragraph{Contributions.}
+\begin{enumerate}\setlength{\itemsep}{0pt}
+\item A policy-first decision protocol in which advisory risk is \emph{restriction-monotone}: it cannot create permission or override denial (Section~\ref{sec:kap}). We state the property, show that it reduces to a row-monotonicity condition on the decision table, and test the implementation with 2.02 million randomized decisions.
+\item QIL, a per-version commitment with layer-specific checks plus anchored audit seals (Section~\ref{sec:qil}), and an ablation that shows which tampering classes each layer is responsible for and which classes no layer catches.
+\item A working prototype (five Solidity contracts, a Python policy and integrity service, 103 backend tests and 53 contract tests) and its measured cost (Sections~\ref{sec:impl} and~\ref{sec:cost}).
+\item An evaluation of the hybrid risk scorer on a synthetic workload designed to avoid trivially separable features, with thresholds chosen on validation data and results over ten seeds, including the cases where it performs poorly (Section~\ref{sec:netra-eval}).
+\item An integrated run of one scenario against an in-memory model of the contracts, a development chain and a four-validator Besu QBFT network with validator faults, and an account of the defects it exposed in code that had passed its component tests (Section~\ref{sec:e2e}).
+\end{enumerate}
+Decentralized identifiers, role-based access control, Isolation Forest, Merkle trees and token standards are existing building blocks. Our contribution is the composition, the enforced boundary between advisory and authoritative components, and the measurements.
+
+\section{Related Work}
+\paragraph{Blockchain-based access control.} Zyskind et al.\ \cite{zyskind2015} store access permissions for personal data on a blockchain. FairAccess \cite{ouaddah2016} expresses grant, delegate and revoke operations as transactions. Di Francesco Maesa et al.\ publish attribute-based policies on-chain \cite{maesa2017} and later compile them into smart contracts so that policy evaluation is auditable \cite{maesa2019}. Novo \cite{novo2018} and Zhang et al.\ \cite{zhang2019} propose contract-based access management for IoT devices. These systems place policy evaluation itself on-chain. KAVACH keeps ordinary policy evaluation off-chain for latency and privacy, re-validates only critical state transitions on-chain, and adds an advisory risk input that is structurally unable to widen access. None of the cited systems combines an access decision with a learned risk signal.
+
+\paragraph{Tamper-evident logging.} Schneier and Kelsey \cite{schneier1999} introduced hash-chained logs that protect entries written before a compromise. Crosby and Wallach \cite{crosby2009} gave history trees with logarithmic membership and consistency proofs, and Certificate Transparency \cite{rfc6962} deployed Merkle-tree logs at Internet scale. Putz et al.\ \cite{putz2019} anchor log proofs on a permissioned blockchain. QIL's audit layer follows this line: a hash chain for ordering, batch Merkle roots \cite{merkle1988} for membership, and an on-chain seal chain as the external witness. It is simpler than a history tree (no consistency proofs between arbitrary versions) and we quantify what that simplicity costs in Section~\ref{sec:qil-eval}.
+
+\paragraph{Insider-threat and anomaly detection.} Isolation Forest \cite{liu2008} is a standard unsupervised detector \cite{chandola2009}. Deep models have been applied to the CERT insider-threat data \cite{glasser2013,tuor2017} and to system logs \cite{du2017}; Homoliak et al.\ \cite{homoliak2019} survey the area. Sommer and Paxson \cite{sommer2010} and Arp et al.\ \cite{arp2022} document how security ML evaluations overstate performance through unrealistic data, leakage and inappropriate metrics. We treat the detector as one bounded input to a policy engine instead of a stand-alone decision maker, and we follow the cited guidance in the evaluation: chronological splits, validation-only threshold selection, precision--recall metrics at realistic prevalence \cite{davis2006}, and multiple seeds.
+
+\paragraph{Zero trust, deception and LLM assistants.} KAP is a policy decision point in the sense of NIST SP~800-207 \cite{nist800207}, with attribute and role checks in the tradition of RBAC and ABAC \cite{sandhu1996,nist800162}. Canary identities and assets follow honeytoken practice \cite{spitzner2003,juels2013}. The forensic assistant is read-only by construction, which limits the consequences of prompt injection \cite{greshake2023,owaspllm,nistaml}.
+
+\paragraph{Standards used.} Identity records follow W3C DID Core and Verifiable Credentials concepts \cite{did,vc} with assurance guidance from NIST SP~800-63-4 \cite{nist80063}. Authentication uses Sign-In with Ethereum \cite{eip4361}; signed intents use EIP-712 \cite{eip712}; ownership tokens extend ERC-721 \cite{eip721} using OpenZeppelin components \cite{oz}. The target network is Hyperledger Besu with QBFT consensus \cite{besu}, a practical Byzantine fault-tolerant protocol in the lineage of PBFT \cite{castro1999}.
+
+\section{System and Threat Model}
+\label{sec:model}
+\paragraph{Entities.} Users, scoped administrators, custodians, recovery signers, validators, storage operators and auditors. Organizational scope is a pair of strategic business unit (SBU) and project. An identity has an on-chain anchor address, a status, wallets in four tiers (operational, escalation, recovery, custodian), a clearance level and expiring scoped role grants. An asset version consists of encrypted content in object storage, a manifest, metadata (type, sensitivity S1--S5, SBU, project, owner) and a link to the previous version.
+
+\paragraph{Capabilities.} Figure~\ref{fig:arch} shows which component holds which capability. The risk scorer and the forensic assistant hold no signing keys and have read-only data access. The policy service decides, but cannot move a sensitive asset or rotate a key: those transitions execute in contracts that check signatures from wallets the service does not control.
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[>=Stealth, font=\footnotesize,
+  box/.style={draw, rounded corners=2pt, align=center, minimum height=11mm, text width=27mm, fill=black!4},
+  adv/.style={draw, dashed, rounded corners=2pt, align=center, minimum height=11mm, text width=27mm},
+  lab/.style={font=\scriptsize, align=center}]
+\node[box] (client) {\textbf{Client}\\wallets: operational,\\escalation};
+\node[box, right=9mm of client] (kap) {\textbf{KAP} (decision)\\deterministic policy\\no asset keys};
+\node[box, right=9mm of kap] (chain) {\textbf{Contracts} (authority)\\status, grants, anchors,\\dual control, recovery};
+\node[box, right=9mm of chain] (store) {\textbf{Storage + QIL}\\ciphertext, manifest,\\audit chain};
+\node[adv, above=7mm of kap] (netra) {\textbf{NETRA} (perception)\\risk score 0--100\\no keys, no writes};
+\node[adv, above=7mm of store] (drishti) {\textbf{DRISHTI}\\read-only forensic\\retrieval};
+\node[box, above=7mm of chain] (cust) {\textbf{Custodian / recovery}\\independent signers};
+\draw[->] (client) -- node[lab, above]{signed\\intent} (kap);
+\draw[->] (kap) -- node[lab, above]{critical\\writes} (chain);
+\draw[<->] (chain) -- node[lab, above]{anchors,\\seals} (store);
+\draw[->] (netra) -- node[lab, right]{score} (kap);
+\draw[->] (cust) -- node[lab, right]{signatures} (chain);
+\draw[->] (store) -- node[lab, right]{scoped reads} (drishti);
+\draw[->] (kap.south) -- ++(0,-4mm) -| node[lab, below, pos=0.25]{every outcome appended to the audit chain} (store.south);
+\end{tikzpicture}
+\caption{Capability separation in KAVACH. Solid boxes hold authority or evidence; dashed boxes are advisory and hold no keys. The policy service cannot complete a sensitive transfer or a key recovery without signatures from wallets it does not control.}
+\label{fig:arch}
+\end{figure*}
+
+\paragraph{Data placement.} The chain stores opaque identifiers, wallet tiers, status, grants, version anchors, token ownership and seal roots. Personal data, credentials, ciphertext, manifests, wrapped keys, behavioural features and event detail stay off-chain. Addresses, timestamps and hashes on-chain remain linkable, so off-chain placement reduces but does not remove privacy risk.
+
+\paragraph{Adversary.} We consider an adversary who obtains any one of: (a) a user's operational key; (b) control of the risk service; (c) control of object storage and the application database, including off-chain copies of hashes and the audit table; (d) control of the policy service. We assume collision-resistant hash functions, an honest validator quorum, verifiers that read anchors from the chain and not from the compromised service, and independently held custodian and recovery keys.
+
+\paragraph{Out of scope.} Collusion of a validator quorum, compromise of all signers required for an operation, theft of plaintext by an authorized endpoint, and disclosure after the key-wrapping key is compromised. An adversary of type (d) can deny service and can leak plaintext it is able to decrypt; it cannot forge the signatures that contracts require, and its actions before sealing are the subject of Section~\ref{sec:qil-eval}.
+
+\section{Design}
+\subsection{KAP: policy-first adaptive access}
+\label{sec:kap}
+A request is $q = (i, a, o, \rho, c)$: identity, action, operation class $o \in \{\textsc{read}, \textsc{write}, \textsc{config}, \textsc{critical}\}$, resource and context. KAP evaluates it in stages (Algorithm~\ref{alg:kap}). A canary identity or a failed hard gate (invalid session, identity not active, contractor grant expired) ends evaluation with \textsc{block}. Deterministic policy follows: the resource must be unlocked, the identity must hold a required role scoped to the resource's SBU and project, and its clearance must be at least the resource's sensitivity. Only if policy permits does KAP obtain a risk score $r \in [0,100]$, add any deterministic tripwire boost, map it to a band, and look up the decision in a fixed table (Table~\ref{tab:kap}).
+
+\begin{algorithm}[t]
+\caption{KAP-\textsc{Decide}$(i, a, o, \rho, c)$}\label{alg:kap}
+\begin{algorithmic}[1]
+\If{$i$ is a canary identity} \Return \textsc{block}
+\EndIf
+\If{session invalid \textbf{or} $i$ not active \textbf{or} grant expired} \Return \textsc{block}
+\EndIf
+\If{$\rho$ locked \textbf{or} no role scoped to $\rho$ \textbf{or} clearance$(i) <$ sensitivity$(\rho)$} \Return \textsc{block}
+\EndIf
+\State $r \gets \min(100,\ \textsc{Risk}(i,a,\rho,c) + \text{tripwire boost})$
+\State $d \gets T[o,\ \mathrm{band}(r)]$ \Comment{Table~\ref{tab:kap}}
+\State set dual-control obligation if $o=\textsc{critical}$ and sensitivity$(\rho)\ge 3$
+\State append decision, reason codes and $r$ to the audit chain
+\State \Return $d$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{KAP decision table $T$ as implemented. It applies only after policy has permitted the request. Reference bands: \textsc{low} $<35$, \textsc{medium} $<65$, \textsc{high} $<85$, \textsc{critical} $\ge 85$.}
+\label{tab:kap}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Operation & \textsc{low} & \textsc{medium} & \textsc{high} & \textsc{critical}\\
+\midrule
+\textsc{read}, \textsc{write} & allow & allow & step-up & block\\
+\textsc{config} & step-up & step-up & step-up & block\\
+\textsc{critical} & step-up$^\dagger$ & step-up$^\dagger$ & step-up$^\dagger$ & block\\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize $^\dagger$ plus contract-enforced dual control for sensitivity S3 and above.}
+\end{tabular}
+\end{table}
+
+\paragraph{Restriction monotonicity.} Order decisions by restrictiveness, $\text{allow} \prec \text{step-up} \prec \text{block}$. Let $P(q)$ be the policy predicate evaluated in lines 1--6 and $D(q, r)$ the decision at risk $r$.
+\begin{itemize}\setlength{\itemsep}{0pt}
+\item[\textbf{I1}] If $\neg P(q)$ then $D(q,r) = \text{block}$ for every $r$.
+\item[\textbf{I2}] If $r_1 \le r_2$ then $D(q, r_1) \preceq D(q, r_2)$.
+\item[\textbf{I3}] The dual-control obligation does not depend on $r$.
+\end{itemize}
+I1 holds because the risk engine is not consulted when policy denies. I2 holds whenever $\mathrm{band}$ is non-decreasing in $r$ and every row of $T$ is non-decreasing in the band order, which is a property of twelve table cells that can be checked by inspection and in continuous integration. Together they give the guarantee we need from an untrusted scorer: an adversary who fully controls the score can cause step-up prompts or denial for permitted requests (a denial-of-service), but cannot obtain a decision that policy would not have allowed at risk zero. A successful step-up satisfies an added obligation; it does not supply a missing role or grant.
+
+\paragraph{Scorer outage.} When no scorer is available, the prototype falls back to a fixed \textsc{medium} score. Policy-permitted reads and writes then proceed without step-up, and \textsc{config} and \textsc{critical} operations still require step-up and, where applicable, dual control. This favours availability; a deployment that prefers to fail closed for sensitive reads can set the fallback to \textsc{high}.
+
+\paragraph{Stale state.} A backend decision can be outdated by the time a transaction executes. For transfers and recovery, the contracts therefore re-read identity status, asset lock state, wallet tiers, nonce and deadline at execution and revert if any check fails. Ordinary off-chain reads depend on the policy service and the key service; contract checks cannot stop a compromised decrypting service from leaking plaintext.
+
+\subsection{QIL: Quad-Hash Integrity Ladder}
+\label{sec:qil}
+Let $C$ be the stored object for one asset version: a 96-bit nonce followed by the AES-256-GCM ciphertext and tag \cite{gcm}, encrypted under a per-asset data key that is itself wrapped by a master key.
+\begin{align}
+H_1 &= \mathrm{SHA256}(C) \\
+H_2 &= \mathrm{SHA256}(\mathrm{canon}(M)) \\
+m &= \mathrm{keccak256}(\mathrm{canon}(\mathit{meta} \cup \{\mathit{prev}\})) \\
+H_3 &= \mathrm{keccak256}(H_1 \concat H_2 \concat m)
+\end{align}
+The manifest $M$ lists asset and version identifiers, algorithm version, block size (4\,MiB), and for every block its index, length and SHA-256 hash, together with total length and media type. $\mathit{meta}$ holds asset type, sensitivity, SBU, project and owner reference; $\mathit{prev}$ is the previous version's $H_3$, which links versions into a chain. $\mathrm{canon}$ is JSON with sorted keys and no insignificant whitespace; the prototype uses the Python standard serializer and does not yet enforce full RFC~8785 conformance \cite{rfc8785}. $H_3$ is registered in the AssetRegistry contract, which rejects re-registration of an asset identifier and exposes no function that overwrites a stored anchor. New versions update a version head and emit an event carrying the new and previous anchors.
+
+\paragraph{Verification.} Algorithm~\ref{alg:qil} is the read-path gate. It runs before the data key is unwrapped; plaintext is released only if all checks pass and the AEAD tag then verifies. On failure the service withholds plaintext, records the first failing check and requests an on-chain lock of the asset.
+
+\begin{algorithm}[t]
+\caption{QIL-\textsc{Verify}(asset, version)}\label{alg:qil}
+\begin{algorithmic}[1]
+\State fetch $C$, $M$, $\mathit{meta}$ from storage; fetch $H_3^{\star}$ for the requested version from the chain
+\State \textbf{L1:} recompute $H_1$; compare with the registered copy
+\State \textbf{L2:} split $C$ into blocks; compare each block hash and the block count with $M$; recompute $H_2$
+\State \textbf{L3:} recompute $m$ and $H_3$; compare with $H_3^{\star}$
+\If{any check fails} withhold plaintext; audit; request lock
+\Else\ unwrap key; AEAD-decrypt; release plaintext; audit
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+L1 and L2 compare against off-chain copies and therefore localize accidental corruption and non-adaptive tampering cheaply (a failing block index identifies the damaged 4\,MiB range). An adversary who controls storage can rewrite those copies, so the security argument rests on L3: any change to content, manifest or metadata changes $H_3$ unless a hash collision is found, and the chain holds $H_3^{\star}$ outside the adversary's reach. Section~\ref{sec:qil-eval} measures exactly this division of labour.
+
+\paragraph{L4: audit chain and seals.} Every decision, verification and state change appends an event with a sequence number, pseudonymous actor and resource references, action, decision, reason codes, risk score and a hash of the request context. Events are hash-chained,
+\begin{equation}
+h_n = \mathrm{SHA256}(\mathrm{canon}(e_n \cup \{v, h_{n-1}\})),
+\end{equation}
+where $v$ is a version tag. A sealer computes a Merkle root over the event hashes of each pending batch and submits it to the AuditAnchor contract, which stores
+\begin{equation}
+s_j = \mathrm{keccak256}(s_{j-1} \concat \mathit{root}_j \concat \mathit{count}_j \concat t_j)
+\end{equation}
+and rejects a root that was already anchored. An evidence package for one event is the event, its hash, the Merkle path, the seal index and the transaction reference; the contract verifies membership in a view call. The design target is a seal every 500 events or 15 minutes; in the prototype sealing is triggered explicitly. Membership shows that an event was in a sealed batch. It does not show that every action was logged, and it says nothing about events that have not been sealed yet. A verifier reconciles the log with the chain by recomputing every batch root from the stored events and comparing it with the root anchored at the same seal index.
+
+\subsection{Multi-wallet security and contracts}
+\label{sec:mws}
+Each identity binds wallets in four tiers. Operational keys authenticate routine sessions. A transfer of an asset with sensitivity S3 or higher requires an EIP-712 intent over (asset, from, to, nonce, deadline) signed by the holder's \emph{escalation}-tier wallet and by the custodian registered for that identity; the AssetNFT contract verifies both signatures, the tiers, the nonce and the deadline, and reverts ordinary ERC-721 transfer paths for such assets. S4 transfers must first be scheduled and can execute only after a timelock (24 hours by default). Soulbound tokens, used for individual certificates, never transfer. Every transfer path also requires an active identity and an unlocked asset.
+
+Key recovery replaces a lost or stolen operational key. It needs two valid signatures from the three registered recovery wallets over (identity, new key, nonce, deadline) and a timelock of 24 hours, or 48 hours for identities that have a custodian. A stolen operational key alone therefore cannot move an S3 asset, and cannot rotate itself into a new key.
+
+Four keys stored on one device do not provide four independent protections. The tiers express which signatures the contracts demand; independence of custody is a deployment obligation.
+
+\subsection{NETRA: bounded behavioural risk}
+\label{sec:netra}
+NETRA scores an access window described by 17 behavioural features: hour-of-day deviation from the identity's own baseline, weekday novelty, minutes since the previous request, device and network novelty, failed authentications in 24 hours, session age, step-up failures in 30 days, resources accessed in one hour, distinct sensitivity tiers in one hour, a cross-SBU flag, the seven-day denied-request ratio, transfers in 24 hours, sensitivity jump, first-time-asset flag, role grants in 24 hours and role-change novelty. Features are behavioural metadata; no document content is used. The risk score combines three components, each on a 0--100 scale:
+\begin{equation}
+r = \mathrm{clip}_{[0,100]}\bigl(0.50\,A_g + 0.35\,A_p + 0.15\,P_r\bigr).
+\label{eq:risk}
+\end{equation}
+$A_g$ is a global anomaly score from an Isolation Forest \cite{liu2008} of 200 trees fitted on the training windows of all identities. $A_p$ is a per-identity deviation: for identity $u$ we estimate the mean and standard deviation of every feature from $u$'s own training windows, shrunk toward the population estimate with a prior weight of ten windows, and take the root mean square of the clipped $z$-scores of the current window. $P_r$ is the sum of points from eight fixed threshold rules (for example unseen device, three or more failed authentications, sensitivity jump of two tiers), capped and rescaled. $A_g$ and $A_p$ are mapped to 0--100 by a transform fitted on training data only: the training median maps to 0 and the training 99th percentile to $33.3$, saturating at three times that distance. The weights in Eq.~\eqref{eq:risk} are reference defaults and were not tuned.
+
+The score is not a probability of compromise, and by Section~\ref{sec:kap} it cannot grant anything. Canary identities and assets are handled before scoring by a deterministic rule and are not a machine-learning problem.
+
+\subsection{DRISHTI: scoped forensic assistance}
+DRISHTI answers investigator questions from the audit chain and provenance records. Scope is derived from the authenticated requester before any retrieval; the tool set is a fixed allow-list of read-only queries; the service holds no wallet or encryption keys. Query planning and answer synthesis are deterministic templates, an LLM may optionally rephrase the result, and a validator rejects any cited event identifier that is not in the retrieved set. This bounds prompt injection \cite{greshake2023} to a wrong or misleading summary of data the requester was already allowed to see. We test these boundaries functionally (Section~\ref{sec:impl}) but do not evaluate answer quality in this paper.
+
+\section{Prototype}
+\label{sec:impl}
+The prototype consists of five Solidity~0.8.24 contracts (DIDRegistry, ScopedAccessControl, AssetRegistry, AssetNFT, AuditAnchor; about 800 lines, built on OpenZeppelin Contracts~5 \cite{oz}) and a Python/FastAPI service implementing SIWE authentication, KAP, QIL, the audit chain, NETRA and DRISHTI. The service talks to the chain through one interface with two implementations: a Web3 client for a deployed network and an in-memory model that applies the same rules, including real EIP-712 signature verification, for fast tests. A deployment script installs the contracts and gives the service's relayer key operational roles only (registrar, suspender, minter, locker, sealer); governance functions stay with a separate key.
+
+\paragraph{Test status.} The backend suite has 103 tests. In our runs 102 pass and one, which targets an externally supplied network, is skipped by default: 19 for KAP, QIL and asset versions, 10 tamper cases, 13 for authentication and the audit chain, 13 for NETRA, 20 for DRISHTI scope, refusal and injection handling, 4 end-to-end tests (Section~\ref{sec:e2e}), and the remainder for the API, recovery, canaries and supporting modules. The contract suite has 53 Foundry \cite{foundry} tests, all passing: 12 for AssetNFT (dual control, wrong tier, wrong custodian, replay, expiry, lock, soulbound), 10 for DIDRegistry (registration, threshold, distinct signers, timelock), 26 for ScopedAccessControl (scope containment, role lattice, expiry, revocation, pause), 4 fuzzed invariants at 256 runs of depth 32, and one gas probe.
+
+\paragraph{What is not built.} Hardware key storage is simulated in software. There is no governance multisignature contract; administrative roles are plain OpenZeppelin roles held by one key. ScopedAccessControl is deployed and tested, but the policy service still reads role grants from its own store, so on-chain grants do not yet drive KAP decisions. Sealing is triggered explicitly, and no watchdog runs outside the service. These gaps are engineering work, and none of the results below depends on them except where stated.
+
+\section{Evaluation}
+We ask five questions. \textbf{RQ1}: does the implementation uphold restriction monotonicity and the contract invariants? \textbf{RQ2}: which tampering classes does each QIL layer detect, and which escape? \textbf{RQ3}: how well does the hybrid scorer rank attacks when benign and attack behaviour overlap? \textbf{RQ4}: what does the architecture cost? \textbf{RQ5}: does the integrated system on a multi-validator network behave as its separately tested parts predict, and what happens when validators fail?
+
+\paragraph{Setup.} Off-chain experiments ran in a single process on a 2-vCPU virtual machine (Intel Xeon, 2.1\,GHz, 8\,GB RAM) with Python~3.13, NumPy~2.5 and scikit-learn~1.9 \cite{sklearn}. Contract experiments used Foundry~1.5.1 with solc~0.8.24 and 200 optimizer runs. The integrated run used anvil from the same Foundry release and Hyperledger Besu~25.12.0 \cite{besu} with four QBFT validators on the same machine, a one-second block period and a zero gas price. All scripts, seeds and raw result files are released (see Artifacts).
+
+\subsection{RQ1: decision and contract invariants}
+\label{sec:rq1}
+We wrote an independent oracle for the policy predicate $P$ from the specification in Section~\ref{sec:kap} and generated 20{,}000 random requests: random status, canary flag, contractor expiry, clearance, up to three scoped role grants, resource scope, sensitivity, lock state, required roles, session validity, operation class and tripwire boost. Half of the requests were made policy-conformant so that both branches are exercised (10{,}699 of 20{,}000 were permitted). For each request we swept the risk score over all 101 integer values and checked I1--I3 against the unmodified decision engine.
+
+Across 2{,}020{,}000 decisions there were no violations. To confirm that the harness can fail, we seeded three faults: a table row that relaxes to \emph{allow} at \textsc{critical} risk, a skipped policy stage, and skipped hard gates. The harness reported violations for all three. In 2{,}000 requests (202{,}000 decisions) per fault it counted 280 monotonicity violations for the first, and 13{,}390 and 13{,}395 decisions in which a policy-denied request was not blocked for the other two.
+
+On the contract side, the four fuzzed invariants (a soulbound token never changes owner; an S3 asset changes owner only through the dual-control path; an attacker address never owns a token; a registered $H_3$ never changes) held over 8{,}192 calls each. About 97\% of the fuzzed calls reverted, because the invariant tests call the contracts with unconstrained inputs and no handler that constructs valid signed intents. The runs therefore mainly show that invalid calls are rejected; they explore little of the valid state space, and a handler-based harness is needed before they can be read as strong evidence. A fifth fuzzed property drives a scoped grantor of ScopedAccessControl with a random role, SBU, project and expiry and checks that any grant that succeeds lies inside the grantor's own scope and role lattice. It held over 512 runs, and it fails on the contract as first written (Section~\ref{sec:e2e}).
+
+\subsection{RQ2: tamper replay and ablation}
+\label{sec:qil-eval}
+\paragraph{Assets.} For each of 100 trials we created an asset of three to four 4\,MiB blocks with two versions, applied one tampering class, and ran verification. The adversary controls object storage and the application database, so it can rewrite the manifest and the off-chain copies of $H_1$ and $H_2$; it cannot change the anchor of the requested version. We compare the deployed ladder with three ablations: a single anchored content hash (anchor $=H_1$), an anchor without metadata ($H_1 \concat H_2$), and an anchor without the manifest ($H_1 \concat m$).
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Asset tamper replay, 100 trials per class. \ok\ = detected in 100/100 trials, \miss\ = accepted in 100/100. ``Consistent'' means the adversary also rewrote the manifest and the off-chain hash copies. ``First'' is the first failing layer reported by the full ladder.}
+\label{tab:tamper}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+Tampering class & $H_1$ & $H_1\!\concat\!H_2$ & $H_1\!\concat\!m$ & Full & First\\
+\midrule
+Ciphertext bit flip & \ok & \ok & \ok & \ok & L1\\
+Ciphertext + manifest rewritten & \ok & \ok & \ok & \ok & L3\\
+Metadata changed & \miss & \miss & \ok & \ok & L3\\
+Blocks reordered (consistent) & \ok & \ok & \ok & \ok & L3\\
+Truncated (consistent) & \ok & \ok & \ok & \ok & L3\\
+Manifest-only edit & \miss & \ok & \miss & \ok & L3\\
+Older version substituted & \ok & \ok & \ok & \ok & L3\\
+\midrule
+Untouched (false alarms) & 0 & 0 & 0 & 0 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:tamper} shows the outcome. The results are deterministic, as expected for hash comparisons, and we report them as a check of the analysis and of the implementation, not as a detection rate. Three observations follow. First, the full ladder detects all seven classes and raises no false alarm on untouched assets. Second, a single anchored content hash accepts a metadata downgrade and a manifest edit, because neither changes the ciphertext; binding metadata into the anchor closes the first gap and binding the manifest closes the second. The incremental value of the ladder over ``one hash of the content'' is exactly these two bindings plus block-level localization. Third, against an adversary that rewrites off-chain copies, six of the seven classes surface only at L3. Layer-specific attribution at L1 and L2 is therefore useful for corruption and unsophisticated tampering, and should not be presented as attribution of an adaptive attack. A final case is outside any hash check: an authorized user who registers a new version with bad content passes every layer, because QIL establishes consistency with committed history, not correctness of what was committed.
+
+\paragraph{Audit log.} We built chains of 260 events, sealed two batches of 100 and left 60 events unsealed, then applied eight tampering classes (Table~\ref{tab:audit}). The adversary controls the audit table and can recompute hashes from any point onward. We compare verification of the hash chain alone with verification that also recomputes each sealed batch root and compares it with the anchored root and count.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Audit-log tamper replay, 100 trials per class.}
+\label{tab:audit}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Tampering class & Chain only & Chain + seals\\
+\midrule
+Sealed event modified & \ok & \ok\\
+Sealed event modified, suffix rehashed & \miss & \ok\\
+Sealed event deleted, suffix rehashed & \miss & \ok\\
+Event inserted in sealed range, rehashed & \miss & \ok\\
+Sealed events reordered & \ok & \ok\\
+Forged membership proof & n/a & \ok\\
+Unsealed tail truncated & \miss & \miss\\
+Unsealed event modified, rehashed & \miss & \miss\\
+\midrule
+Untouched (false alarms) & 0 & 0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A hash chain stored in the database it protects is of little use against an adversary who controls that database: three rewrite classes pass once the suffix is rehashed. The anchored roots detect all of them. Neither mechanism detects changes to events that have not yet been sealed. The exposure window is the sealing interval plus confirmation time, and it grows without bound if the sealer is stopped. This is the main residual risk of the audit design, and it motivates two controls that the prototype does not yet implement: a seal-freshness watchdog operated outside the application's trust domain, and a durable append before a critical decision is acknowledged. Reconciliation of the log against the anchored roots is implemented and is exercised against deployed contracts in Section~\ref{sec:e2e}.
+
+\subsection{RQ3: behavioural risk scoring}
+\label{sec:netra-eval}
+\paragraph{Workload.} No public dataset matches KAVACH's feature schema, so we built a simulator and fixed its design before running any detector. It generates 400 identities with individual habits: one of three shifts with a personal mean hour and spread, role (engineer, analyst, administrator, contractor), activity rate, device and network reuse, cross-SBU propensity, transfer and grant rates. Each identity contributes 60 training windows, then 20 validation and 25 test windows in chronological order. About 4\% of benign windows are atypical but legitimate episodes: travel, on-call incidents, device replacement, quarter-end transfer bursts, administrator onboarding days and password trouble. Attack windows make up 2\% of the validation and test periods and come from five scenarios: (A) off-hours exfiltration through a taken-over or insider account, (B) credential stuffing followed by first access, (C) a low-and-slow insider on the usual device at near-usual hours, (D) an asset-transfer burst and (E) a privilege-escalation burst from an administrator account. Every attack window starts from the victim's own benign behaviour and perturbs a subset of features with random magnitude, so attack and benign distributions overlap. We excluded a feature of the deployed schema that is a moving average of past risk scores, to avoid feeding detector output back as input. As a difficulty check, no single feature exceeds a ROC-AUC of 0.75 on the validation period of seed~0. Each seed yields 24{,}000 training windows, 8{,}163 validation windows and 10{,}204 test windows (204 attacks).
+
+\paragraph{Protocol.} Models are fitted on the training period. For each system we choose an operating threshold on the validation period, either the 99th percentile of benign validation scores (a 1\% false-positive budget) or the threshold that maximizes validation F1, and apply it unchanged to the test period. We repeat with ten seeds; each seed draws a new population, new events and a new forest. We compare the deployed rule set alone, the Isolation Forest alone, the per-identity baseline alone and the hybrid of Eq.~\eqref{eq:risk}. The rules are the deployed thresholds and were not adapted to the simulator.
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{NETRA results on the held-out test period, mean $\pm$ standard deviation over ten seeds. Recall, precision and FPR are at the threshold set for a 1\% false-positive budget on validation data; F1 is at the validation-optimal F1 threshold. Attack prevalence is 2\%.}
+\label{tab:netra}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+System & PR-AUC & ROC-AUC & Recall & Precision & Test FPR & F1\\
+\midrule
+Rules (deployed, 8 rules) & $0.266 \pm 0.021$ & $0.874 \pm 0.015$ & $0.343 \pm 0.029$ & $0.512 \pm 0.031$ & $0.0067$ & $0.410 \pm 0.029$\\
+Isolation Forest ($A_g$) & $0.733 \pm 0.029$ & $0.984 \pm 0.002$ & $0.731 \pm 0.044$ & $0.621 \pm 0.024$ & $0.0092$ & $0.678 \pm 0.027$\\
+Identity baseline ($A_p$) & $0.701 \pm 0.022$ & $0.981 \pm 0.001$ & $0.712 \pm 0.039$ & $0.603 \pm 0.031$ & $0.0096$ & $0.649 \pm 0.019$\\
+Hybrid (Eq.~\ref{eq:risk}) & $\mathbf{0.760 \pm 0.023}$ & $\mathbf{0.986 \pm 0.002}$ & $\mathbf{0.765 \pm 0.031}$ & $\mathbf{0.633 \pm 0.037}$ & $0.0092$ & $\mathbf{0.696 \pm 0.020}$\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{fig_pr.pdf}
+\caption{Precision--recall curves on the test period, averaged over ten seeds; bands show one standard deviation. AP is average precision (PR-AUC).}
+\label{fig:pr}
+\end{figure}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Recall by attack scenario at the 1\% false-positive budget, mean over ten seeds.}
+\label{tab:scen}
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+System & A & B & C & D & E\\
+\midrule
+Rules & 0.34 & 0.39 & 0.15 & 0.46 & 0.40\\
+Isolation Forest & 0.83 & 0.91 & 0.37 & 0.69 & 0.87\\
+Identity baseline & 0.82 & 0.96 & 0.28 & 0.72 & 0.80\\
+Hybrid & 0.84 & 0.98 & 0.39 & 0.76 & 0.88\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Results.} Table~\ref{tab:netra} and Figure~\ref{fig:pr} summarize the comparison. The hybrid has the highest PR-AUC in all ten seeds. Its margin over the Isolation Forest alone is small (a mean paired difference of 0.028) and its margin over the per-identity baseline is 0.059; almost all of the benefit over rules comes from either learned component. At the 1\% budget the hybrid recalls 76.5\% of attack windows with 63\% precision, so at this prevalence more than a third of alerts are false.
+
+Table~\ref{tab:scen} shows where detection fails. Credential stuffing (B) is nearly always caught. The low-and-slow insider (C) is recalled in only 39\% of windows by the best system. An insider who stays on the usual device, near the usual hours, and raises volume by a factor of 1.4 to 2.6 is close to invisible to window-level anomaly scoring, and we do not expect better features at this granularity to change that substantially. Detecting such behaviour needs longer horizons or deterministic controls such as canaries, grant expiry and dual control, which KAVACH provides independently of the scorer.
+
+\paragraph{Calibration of risk bands.} The reference \textsc{high} band of Table~\ref{tab:kap} starts at 65. With the score normalization of Section~\ref{sec:netra}, the validation-chosen thresholds are $32.0 \pm 0.8$ (1\% budget) and $34.8 \pm 2.1$ (maximum F1). At the fixed threshold of 65 the hybrid flags 0.6\% of attack windows. Band edges must therefore be derived from validation quantiles of the deployed score, not fixed in advance. Because of restriction monotonicity, a miscalibrated band affects how often step-up is demanded and never whether policy is respected, but an uncalibrated deployment would get almost no benefit from the scorer.
+
+\paragraph{Sensitivity.} Choosing the three weights on validation PR-AUC over a coarse simplex grid raises test PR-AUC only to $0.770 \pm 0.024$; the selected rule weight is zero in seven of ten seeds and 0.1 in the other three. In this workload the fixed rules add nothing measurable to ranking quality. Their role in KAVACH is as deterministic, explainable tripwires, and Eq.~\eqref{eq:risk} could drop $P_r$ without loss. With 1\% unlabelled attack windows mixed into the training period, the hybrid's PR-AUC is $0.748 \pm 0.040$ and its recall at the 1\% budget is 0.761, so moderate contamination has little effect here.
+
+\paragraph{Threats to validity.} The workload is synthetic and we designed both the benign and the attack generators, so absolute numbers do not transfer to a real enterprise. The comparison between systems is more robust than the levels, but it still depends on how much per-identity structure the simulator contains. The rules were not tuned, which makes the rule baseline weak. We have not evaluated on the CERT insider-threat data \cite{glasser2013}, concept drift, cold-start identities or an adaptive adversary who observes the score.
+
+\subsection{RQ4: cost}
+\label{sec:cost}
+\begin{table}[t]
+\centering\footnotesize
+\caption{Off-chain latency in milliseconds, median (95th percentile), single process on the evaluation machine.}
+\label{tab:perf}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Object size & AES-GCM dec. & $H_1$ & Manifest, $H_2$ & Full verify\\
+\midrule
+1\,MiB & 0.21 & 0.78 & 0.78 & 1.58 (1.62)\\
+4\,MiB & 0.89 & 3.07 & 3.43 & 6.60 (7.19)\\
+16\,MiB & 3.55 & 12.4 & 13.8 & 27.1 (28.3)\\
+64\,MiB & 53.9 & 50.1 & 56.8 & 108 (110)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Off-chain.} Table~\ref{tab:perf} gives read-path costs. Full verification costs 1.6 to 1.7\,ms per MiB. It hashes the object twice (once for $H_1$, once block-wise for $H_2$) and costs between two and eight times as much as AES-GCM decryption on this machine, so QIL, not decryption, dominates the read path. Defining $H_1$ over the block hashes instead of the raw object would roughly halve this, at the price of changing the commitment format. The remaining operations are small: $H_3$ takes 16\,\textmu s, appending an audit event 8.4\,\textmu s, verifying a 10{,}000-event chain 69\,ms, computing the Merkle root of a 500-event batch 2.7\,ms, and verifying one membership proof in such a batch 49\,\textmu s. A KAP decision takes 2.7\,\textmu s when policy permits and 1.1\,\textmu s on a policy denial, excluding risk scoring. Fitting NETRA on 24{,}000 windows takes 0.6\,s. Scoring a single window takes 9.6\,ms (p95 11\,ms) because of per-call overhead in the forest implementation; in batches the cost is 12\,\textmu s per window. Per-request scoring is thus the largest contributor to authorization latency and should be batched or cached per session.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Gas used by confirmed transactions in the integrated run on the Besu QBFT network (receipt values, which include the 21{,}000 base cost and calldata).}
+\label{tab:gas}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}llr@{}}
+\toprule
+Contract & Operation & Gas\\
+\midrule
+DIDRegistry & register identity & 368{,}109\\
+ & activate / suspend & 38{,}356 / 38{,}365\\
+ & add wallet & 75{,}869\\
+ & initiate recovery (2 signatures) & 100{,}197\\
+ & execute recovery & 79{,}866\\
+AssetRegistry & register asset anchor & 176{,}612\\
+ & add version & 36{,}392\\
+ & lock asset & 30{,}670\\
+AssetNFT & mint (S2 / S3 / soulbound) & 92k / 95k / 112k\\
+ & standard transfer (S1--S2) & 73{,}083\\
+ & dual-control transfer (S3) & 111{,}996\\
+ & S4 schedule / execute & 93{,}256 / 114{,}240\\
+AuditAnchor & anchor seal & 145{,}937\\
+ & verify membership (view)$^a$ & 5{,}935\\
+\bottomrule
+\multicolumn{3}{@{}l}{\scriptsize $^a$ read-only call with a 9-node proof; figure from the Foundry gas report.}
+\end{tabular}
+\end{table}
+
+\paragraph{On-chain.} Table~\ref{tab:gas} lists the gas of the main operations, taken from transaction receipts of the integrated run in Section~\ref{sec:e2e}. For calls made with the same inputs and prior state (identity registration, recovery, lock, seal), the Foundry gas report agrees with these receipts to within 0.1\%. Values move by a few tens of gas between runs with the random addresses and signatures in the calldata. The first asset registration costs about 17k more than the value shown because it initializes a counter, and the first seal about 5k less. Deploying the five contracts took 7.7M gas. A dual-control transfer costs about 39k gas more than a standard transfer, which is the price of two signature recoveries and the tier and custodian checks. One seal covers a whole batch, so the amortized on-chain cost of audit evidence is about 290 gas per event at 500 events per seal. On a permissioned network gas is an accounting unit and not a fee, but these figures bound block-space use: at a block gas limit of 30M, one block could hold about 170 asset registrations or about 205 seals.
+
+\subsection{RQ5: the integrated system on a permissioned network}
+\label{sec:e2e}
+\paragraph{Method.} We wrote one scenario against the service's public objects, the same ones the API layer calls. It registers three identities; anchors, reads and re-versions assets; applies storage corruption, an adaptive off-chain rewrite and a rollback; moves tokens on the standard, dual-control and timelocked paths; suspends an identity and recovers its stolen key; seals two audit batches, checks membership proofs and rewrites a sealed event with every later hash recomputed. Each step records whether the chain accepted or refused it. The scenario runs unchanged against (i) the in-memory model, (ii) the contracts on a single-node development chain (anvil) and (iii) the contracts on a QBFT network of four Besu validators \cite{besu}. On the real chains the service signs with a relayer key that holds operational roles only, and 17 further steps check what that key, and a key with no role, can submit.
+
+\paragraph{Agreement.} The model and both chains gave the same outcome at all 71 shared steps (36 accepted, 35 refused), and 44 assertions on the resulting state held on each. All 17 authority steps were refused on-chain: the relayer could not add or revoke a wallet, shorten a timelock, pause a registry, grant itself a role or move a holder's token, and a key without roles could not register an identity, anchor or re-version an asset, lock, mint or seal. On Besu the four validators returned identical seal roots, version heads and token owners, and each verified the same membership proof. The adaptive rewrite and the rollback passed the L1 and L2 checks and failed only against the on-chain anchor, and the rehashed audit rewrite passed the hash-chain check and failed reconciliation with the anchored root, as Section~\ref{sec:qil-eval} predicts.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Defects found while building the integrated run. All had passed the earlier 78 backend and 22 contract tests.}
+\label{tab:defects}
+\begin{tabular}{@{}lp{0.74\columnwidth}@{}}
+\toprule
+Where & Defect\\
+\midrule
+Contract & Key recovery counted signatures, not signers: one recovery key submitting its signature twice met the 2-of-3 threshold.\\
+Contract & A project manager could grant roles above its own lattice, and any grantor could revoke any grant, including that of the administrator above it.\\
+Model & Recovery re-activated a suspended identity, and the service alone could rotate an operational key; the contracts allow neither.\\
+Service & Adding an asset version re-registered the asset, which every back end refuses, so versions never worked; the anchored metadata hash was a random value; a seal was recorded before it was anchored.\\
+Binding & The Web3 client had never run against a chain: a machine-specific path and a type error on the recovery path.\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{What the integration exposed.} Reaching this agreement required fixing the defects in Table~\ref{tab:defects}. The first two are authorization faults in authority code; the first was noticed while writing the duplicate-signature step of the scenario and the second while writing the missing unit tests. Five of the new contract tests fail on the contracts as first written. The model-level faults are instructive in a different way: the hand-written model accepted two operations that weaken exactly the claims of Section~\ref{sec:mws}, and tests written against the model passed. A model of the contracts is a convenience for development and not evidence about the contracts, so we now treat the differential run as the test of record.
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Validator faults on the four-validator QBFT network (block period 1\,s). Seal latency is the time from submitting a seal to its confirmed receipt.}
+\label{tab:faults}
+\begin{tabular}{@{}p{0.27\columnwidth}p{0.67\columnwidth}@{}}
+\toprule
+Condition & Observation\\
+\midrule
+4 of 4 running & 10 seals of 500 events: median 0.95\,s, maximum 1.05\,s\\
+3 of 4 running & 5 seals: median 1.00\,s, maximum 4.93\,s\\
+2 of 4 running & no blocks; the seal request timed out after 10\,s and nothing was recorded locally; asset verification and membership checks still passed against the last state\\
+validators restarted & blocks resumed after 74\,s; the queued seal transaction confirmed and was adopted; the log reconciled with the anchors\\
+service's RPC node stopped & requests failed with a connection error; after switching to another validator, verification and sealing succeeded; all four nodes agreed after the node rejoined\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Validator faults.} Table~\ref{tab:faults} summarizes the fault runs. Over the 37 confirmed transactions of the scenario the median confirmation time was 0.90\,s (p95 1.02\,s). Four QBFT validators tolerate one fault, and sealing continued with one validator stopped; we attribute the single slow seal to a round change when the stopped validator was due to propose. With two validators stopped the network produced no blocks. Reads kept verifying, because they compare against the last agreed state, but no evidence could be anchored, and events kept accumulating in the unsealed tail, which is the unprotected region identified in Section~\ref{sec:qil-eval}. A stalled chain therefore has to be treated as a security event and not only as an availability problem. This fault also showed why the sealer must anchor before it records a seal, retry the same batch, and ask the contract whether a root is already anchored: the transaction submitted during the outage was confirmed after the validators returned.
+
+These runs have clear limits. All validators shared one machine, so they exercise consensus and contract logic and not wide-area latency. The faults were crash faults, not Byzantine behaviour or partitions, and there was no load beyond the scenario.
+
+\section{Discussion and Limitations}
+\label{sec:limits}
+\paragraph{What the separation buys.} Under the model of Section~\ref{sec:model}, control of the scorer yields at most denial-of-service and nuisance step-ups (I1, I2). Control of storage and the database is detected on read for assets, and at the next audit verification for sealed events. A stolen operational key cannot move S3+ assets or rotate itself. Control of the policy service is the strongest single compromise: it can deny service, issue wrong decisions for off-chain reads and leak plaintext it can decrypt. Contracts still prevent it from executing sensitive transfers and recoveries, and its recorded decisions become tamper-evident once sealed, but events it never appends are not evidenced.
+
+\paragraph{Limits of the evidence.} (1) All behavioural results are on synthetic data. (2) The integrated run used four validators on one machine and crash faults only; nothing here measures wide-area latency, Byzantine validators, partitions or sustained load. (3) The contract invariant fuzzing is shallow and no contract has had an independent audit; the two authorization defects found during this work (Table~\ref{tab:defects}) show that one is needed before any deployment. (4) Latency was measured on a small virtual machine and will differ on other hardware. (5) DRISHTI was tested functionally only.
+
+\paragraph{Limits of the design.} (1) Events before sealing, and actions that are never logged, are outside QIL's guarantees. (2) QIL shows consistency with committed history, not the truth of submitted data or legal ownership. (3) The Merkle construction hashes sorted pairs and duplicates an odd last leaf without leaf/node domain separation; batch order is carried by the hash chain and not by the root. Adopting the RFC~6962 construction \cite{rfc6962} would remove this dependence. (4) Canonicalization is not yet strict RFC~8785, which matters once verifiers exist in more than one language. (5) The seal includes the block timestamp, which validators influence within protocol bounds. (6) A permissioned chain does not help against a colluding validator quorum or a malicious contract upgrade; the prototype's administrative roles are single keys. (7) Window-level anomaly scoring misses patient insiders (Table~\ref{tab:scen}).
+
+\paragraph{Future work.} Evaluation on the CERT data and on real access logs; a multi-host deployment with Byzantine faults and load; driving KAP from on-chain grants; handler-based invariant fuzzing and an external contract review; single-pass hashing; a seal watchdog outside the service; governance by multisignature; and an operator study of the forensic assistant.
+
+\section{Conclusion}
+KAVACH separates perception, decision, authority and evidence so that no single component can both change security state and hide the change, and so that a learned risk signal can tighten access but never grant it. The property that matters for the scorer, restriction monotonicity, reduces to a small table condition and held over two million randomized decisions of the implementation. The tamper replay shows what each integrity layer contributes, and that the security of the construction rests on the on-chain anchor and the sealed roots; it also shows that the unsealed tail of the log is unprotected. The hybrid scorer ranks attacks better than its parts on our synthetic workload, by a small margin, and misses most low-and-slow insider activity, which is why KAVACH does not rely on it for authority. Running the whole system against deployed contracts on a four-validator network, and comparing it step by step with the model used in tests, was the most productive check we made: it found a recovery-threshold bypass and an authorization error in contract code that had passed its tests. The costs are modest: under 2\,ms per MiB to verify an object, microseconds for a policy decision and one transaction of about 146k gas per sealed batch, confirmed in about a second on the test network. The prototype, tests and evaluation scripts are released so that others can reproduce and extend these results.
+
+\section*{Artifacts}
+The repository that accompanies this paper, \url{https://github.com/cyberaniket101/kavach-access-control}, contains the contracts, the service, both test suites, the end-to-end scenario, the script that starts the Besu network, the evaluation scripts (simulator, scorers, property test, tamper replay, benchmarks, integrated run) and the raw result files. Every number in Section~6 is produced by a script in the \texttt{evaluation} directory. The detection, property and tamper results are seeded and reproduce exactly; timings depend on the machine.
+
+%\balance
+\begin{thebibliography}{99}\sloppy
+\footnotesize
+\setlength{\itemsep}{0pt}\setlength{\parskip}{0pt}
+\bibitem{saltzer1975} J.~H. Saltzer and M.~D. Schroeder, ``The protection of information in computer systems,'' \emph{Proc. IEEE}, vol.~63, no.~9, pp.~1278--1308, 1975.
+\bibitem{sommer2010} R.~Sommer and V.~Paxson, ``Outside the closed world: On using machine learning for network intrusion detection,'' in \emph{Proc. IEEE Symp. Security and Privacy}, 2010, pp.~305--316.
+\bibitem{arp2022} D.~Arp, E.~Quiring, F.~Pendlebury, A.~Warnecke, F.~Pierazzi, C.~Wressnegger, L.~Cavallaro, and K.~Rieck, ``Dos and don'ts of machine learning in computer security,'' in \emph{Proc. 31st USENIX Security Symp.}, 2022, pp.~3971--3988.
+\bibitem{zyskind2015} G.~Zyskind, O.~Nathan, and A.~Pentland, ``Decentralizing privacy: Using blockchain to protect personal data,'' in \emph{Proc. IEEE Security and Privacy Workshops}, 2015, pp.~180--184.
+\bibitem{ouaddah2016} A.~Ouaddah, A.~Abou Elkalam, and A.~Ait Ouahman, ``FairAccess: A new blockchain-based access control framework for the Internet of Things,'' \emph{Security and Communication Networks}, vol.~9, no.~18, pp.~5943--5964, 2016.
+\bibitem{maesa2017} D.~Di Francesco Maesa, P.~Mori, and L.~Ricci, ``Blockchain based access control,'' in \emph{Proc. Distributed Applications and Interoperable Systems (DAIS)}, LNCS vol.~10320, Springer, 2017, pp.~206--220.
+\bibitem{maesa2019} D.~Di Francesco Maesa, P.~Mori, and L.~Ricci, ``A blockchain based approach for the definition of auditable access control systems,'' \emph{Computers \& Security}, vol.~84, pp.~93--119, 2019.
+\bibitem{novo2018} O.~Novo, ``Blockchain meets IoT: An architecture for scalable access management in IoT,'' \emph{IEEE Internet of Things J.}, vol.~5, no.~2, pp.~1184--1195, 2018.
+\bibitem{zhang2019} Y.~Zhang, S.~Kasahara, Y.~Shen, X.~Jiang, and J.~Wan, ``Smart contract-based access control for the Internet of Things,'' \emph{IEEE Internet of Things J.}, vol.~6, no.~2, pp.~1594--1605, 2019.
+\bibitem{schneier1999} B.~Schneier and J.~Kelsey, ``Secure audit logs to support computer forensics,'' \emph{ACM Trans. Information and System Security}, vol.~2, no.~2, pp.~159--176, 1999.
+\bibitem{crosby2009} S.~A. Crosby and D.~S. Wallach, ``Efficient data structures for tamper-evident logging,'' in \emph{Proc. 18th USENIX Security Symp.}, 2009, pp.~317--334.
+\bibitem{rfc6962} B.~Laurie, A.~Langley, and E.~Kasper, ``Certificate Transparency,'' RFC~6962, IETF, Jun. 2013.
+\bibitem{merkle1988} R.~C. Merkle, ``A digital signature based on a conventional encryption function,'' in \emph{Advances in Cryptology -- CRYPTO~'87}, LNCS vol.~293, Springer, 1988, pp.~369--378.
+\bibitem{putz2019} B.~Putz, F.~Menges, and G.~Pernul, ``A secure and auditable logging infrastructure based on a permissioned blockchain,'' \emph{Computers \& Security}, vol.~87, art.~101602, 2019.
+\bibitem{liu2008} F.~T. Liu, K.~M. Ting, and Z.-H. Zhou, ``Isolation forest,'' in \emph{Proc. IEEE Int. Conf. Data Mining (ICDM)}, 2008, pp.~413--422.
+\bibitem{chandola2009} V.~Chandola, A.~Banerjee, and V.~Kumar, ``Anomaly detection: A survey,'' \emph{ACM Computing Surveys}, vol.~41, no.~3, art.~15, 2009.
+\bibitem{glasser2013} J.~Glasser and B.~Lindauer, ``Bridging the gap: A pragmatic approach to generating insider threat data,'' in \emph{Proc. IEEE Security and Privacy Workshops}, 2013, pp.~98--104.
+\bibitem{tuor2017} A.~Tuor, S.~Kaplan, B.~Hutchinson, N.~Nichols, and S.~Robinson, ``Deep learning for unsupervised insider threat detection in structured cybersecurity data streams,'' in \emph{AAAI Workshop on Artificial Intelligence for Cyber Security}, 2017. arXiv:1710.00811.
+\bibitem{du2017} M.~Du, F.~Li, G.~Zheng, and V.~Srikumar, ``DeepLog: Anomaly detection and diagnosis from system logs through deep learning,'' in \emph{Proc. ACM Conf. Computer and Communications Security (CCS)}, 2017, pp.~1285--1298.
+\bibitem{homoliak2019} I.~Homoliak, F.~Toffalini, J.~Guarnizo, Y.~Elovici, and M.~Ochoa, ``Insight into insiders and IT: A survey of insider threat taxonomies, analysis, modeling, and countermeasures,'' \emph{ACM Computing Surveys}, vol.~52, no.~2, art.~30, 2019.
+\bibitem{davis2006} J.~Davis and M.~Goadrich, ``The relationship between precision-recall and ROC curves,'' in \emph{Proc. Int. Conf. Machine Learning (ICML)}, 2006, pp.~233--240.
+\bibitem{nist800207} S.~Rose, O.~Borchert, S.~Mitchell, and S.~Connelly, ``Zero Trust Architecture,'' NIST Special Publication 800-207, Aug. 2020.
+\bibitem{sandhu1996} R.~S. Sandhu, E.~J. Coyne, H.~L. Feinstein, and C.~E. Youman, ``Role-based access control models,'' \emph{IEEE Computer}, vol.~29, no.~2, pp.~38--47, 1996.
+\bibitem{nist800162} V.~C. Hu \emph{et al.}, ``Guide to Attribute Based Access Control (ABAC) definition and considerations,'' NIST Special Publication 800-162, Jan. 2014.
+\bibitem{spitzner2003} L.~Spitzner, ``Honeypots: Catching the insider threat,'' in \emph{Proc. Annual Computer Security Applications Conf. (ACSAC)}, 2003, pp.~170--179.
+\bibitem{juels2013} A.~Juels and R.~L. Rivest, ``Honeywords: Making password-cracking detectable,'' in \emph{Proc. ACM Conf. Computer and Communications Security (CCS)}, 2013, pp.~145--160.
+\bibitem{greshake2023} K.~Greshake, S.~Abdelnabi, S.~Mishra, C.~Endres, T.~Holz, and M.~Fritz, ``Not what you've signed up for: Compromising real-world LLM-integrated applications with indirect prompt injection,'' in \emph{Proc. 16th ACM Workshop on Artificial Intelligence and Security (AISec)}, 2023, pp.~79--90.
+\bibitem{owaspllm} OWASP Foundation, ``OWASP Top 10 for Large Language Model Applications,'' 2025 edition. \url{https://owasp.org/www-project-top-10-for-large-language-model-applications/}
+\bibitem{nistaml} A.~Vassilev \emph{et al.}, ``Adversarial Machine Learning: A taxonomy and terminology of attacks and mitigations,'' NIST AI 100-2 E2025, Mar. 2025.
+\bibitem{did} W3C, ``Decentralized Identifiers (DIDs) v1.0,'' W3C Recommendation, Jul. 2022. \url{https://www.w3.org/TR/did-core/}
+\bibitem{vc} W3C, ``Verifiable Credentials Data Model v2.0,'' W3C Recommendation, May 2025. \url{https://www.w3.org/TR/vc-data-model-2.0/}
+\bibitem{nist80063} NIST, ``Digital Identity Guidelines,'' NIST Special Publication 800-63-4, Jul. 2025. \url{https://pages.nist.gov/800-63-4/}
+\bibitem{eip4361} W.~Chang, G.~Rocco, B.~Millegan, N.~Johnson, and O.~Terbu, ``ERC-4361: Sign-In with Ethereum,'' Ethereum Improvement Proposals, 2021. \url{https://eips.ethereum.org/EIPS/eip-4361}
+\bibitem{eip712} R.~Bloemen, L.~Logvinov, and J.~Evans, ``EIP-712: Typed structured data hashing and signing,'' Ethereum Improvement Proposals, 2017. \url{https://eips.ethereum.org/EIPS/eip-712}
+\bibitem{eip721} W.~Entriken, D.~Shirley, J.~Evans, and N.~Sachs, ``ERC-721: Non-fungible token standard,'' Ethereum Improvement Proposals, 2018. \url{https://eips.ethereum.org/EIPS/eip-721}
+\bibitem{oz} OpenZeppelin, ``OpenZeppelin Contracts 5.x documentation.'' \url{https://docs.openzeppelin.com/contracts/5.x}
+\bibitem{besu} Hyperledger Besu, ``QBFT consensus,'' private-network documentation. \url{https://docs.besu-eth.org/private-networks/how-to/configure/consensus/qbft}
+\bibitem{castro1999} M.~Castro and B.~Liskov, ``Practical Byzantine fault tolerance,'' in \emph{Proc. 3rd USENIX Symp. Operating Systems Design and Implementation (OSDI)}, 1999, pp.~173--186.
+\bibitem{gcm} M.~Dworkin, ``Recommendation for block cipher modes of operation: Galois/Counter Mode (GCM) and GMAC,'' NIST Special Publication 800-38D, Nov. 2007.
+\bibitem{rfc8785} A.~Rundgren, B.~Jordan, and S.~Erdtman, ``JSON Canonicalization Scheme (JCS),'' RFC~8785, IETF, Jun. 2020.
+\bibitem{foundry} Foundry contributors, ``Foundry: A toolkit for Ethereum application development.'' \url{https://github.com/foundry-rs/foundry}
+\bibitem{sklearn} F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J. Machine Learning Research}, vol.~12, pp.~2825--2830, 2011.
+\end{thebibliography}
+\end{document}

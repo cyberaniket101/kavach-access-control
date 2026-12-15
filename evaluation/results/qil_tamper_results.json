@@ -1,0 +1,118 @@
+{
+ "trials_per_class": 100,
+ "block_size": 4194304,
+ "asset_detected": {
+  "T1_ciphertext_flip": {
+   "single": 100,
+   "no_meta": 100,
+   "no_mf": 100,
+   "full": 100
+  },
+  "T2_ciphertext_and_manifest_rewritten": {
+   "single": 100,
+   "no_meta": 100,
+   "no_mf": 100,
+   "full": 100
+  },
+  "T3_metadata_changed": {
+   "single": 0,
+   "no_meta": 0,
+   "no_mf": 100,
+   "full": 100
+  },
+  "T4_blocks_reordered_consistently": {
+   "single": 100,
+   "no_meta": 100,
+   "no_mf": 100,
+   "full": 100
+  },
+  "T5_truncated_consistently": {
+   "single": 100,
+   "no_meta": 100,
+   "no_mf": 100,
+   "full": 100
+  },
+  "T6_manifest_only_edit": {
+   "single": 0,
+   "no_meta": 100,
+   "no_mf": 0,
+   "full": 100
+  },
+  "T7_older_version_substituted": {
+   "single": 100,
+   "no_meta": 100,
+   "no_mf": 100,
+   "full": 100
+  },
+  "N1_untouched": {
+   "single": 0,
+   "no_meta": 0,
+   "no_mf": 0,
+   "full": 0
+  }
+ },
+ "full_ladder_first_failing_layer": {
+  "T1_ciphertext_flip": {
+   "L1_content_hash_mismatch": 100
+  },
+  "T2_ciphertext_and_manifest_rewritten": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "T3_metadata_changed": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "T4_blocks_reordered_consistently": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "T5_truncated_consistently": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "T6_manifest_only_edit": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "T7_older_version_substituted": {
+   "L3_anchor_hash_mismatch": 100
+  },
+  "N1_untouched": {
+   "OK": 100
+  }
+ },
+ "audit_detected": {
+  "A1_sealed_event_modified": {
+   "chain_only": 100,
+   "chain_plus_seals": 100
+  },
+  "A2_sealed_event_modified_and_rehashed": {
+   "chain_only": 0,
+   "chain_plus_seals": 100
+  },
+  "A3_sealed_event_deleted_and_rehashed": {
+   "chain_only": 0,
+   "chain_plus_seals": 100
+  },
+  "A4_event_inserted_in_sealed_range_and_rehashed": {
+   "chain_only": 0,
+   "chain_plus_seals": 100
+  },
+  "A5_sealed_events_reordered": {
+   "chain_only": 100,
+   "chain_plus_seals": 100
+  },
+  "A6_forged_membership_proof": {
+   "chain_only": 0,
+   "chain_plus_seals": 100
+  },
+  "A7_unsealed_tail_truncated": {
+   "chain_only": 0,
+   "chain_plus_seals": 0
+  },
+  "A8_unsealed_event_modified_and_rehashed": {
+   "chain_only": 0,
+   "chain_plus_seals": 0
+  },
+  "N2_untouched": {
+   "chain_only": 0,
+   "chain_plus_seals": 0
+  }
+ }
+}

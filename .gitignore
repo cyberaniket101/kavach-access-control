@@ -1,0 +1,18 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Foundry build output
+contracts/out/
+contracts/cache/
+
+# secrets and local settings
+.env
+*.joblib
+
+# LaTeX build files
+paper/*.aux
+paper/*.log
+paper/*.out

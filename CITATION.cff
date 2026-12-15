@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software or its results, please cite the paper."
+title: "KAVACH: Separating Advisory AI from Authority in Blockchain-Anchored Access Control and Asset Integrity"
+authors:
+  - family-names: Chikse
+    given-names: Aniket
+repository-code: "https://github.com/cyberaniket101/kavach-access-control"
+license: Apache-2.0
+date-released: 2026-12-16

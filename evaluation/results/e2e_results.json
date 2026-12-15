@@ -1,0 +1,569 @@
+{
+ "mirror": {
+  "steps": 71,
+  "accepted": 36,
+  "refused": 35,
+  "state_checks": 44
+ },
+ "anvil": {
+  "steps": 88,
+  "accepted": 36,
+  "refused": 52,
+  "state_checks": 46,
+  "agrees_with_mirror": true,
+  "authority_steps_refused": 17,
+  "authority_steps": 17,
+  "gas_by_call": {
+   "activate": {
+    "n": 2,
+    "gas_median": 35556,
+    "gas_max": 35556
+   },
+   "activateFromSuspension": {
+    "n": 4,
+    "gas_median": 35576,
+    "gas_max": 38376
+   },
+   "addVersion": {
+    "n": 1,
+    "gas_median": 36392,
+    "gas_max": 36392
+   },
+   "addWallet": {
+    "n": 1,
+    "gas_median": 75869,
+    "gas_max": 75869
+   },
+   "anchorSeal": {
+    "n": 2,
+    "gas_median": 143385,
+    "gas_max": 145925
+   },
+   "executeDualControlTransfer": {
+    "n": 2,
+    "gas_median": 113130,
+    "gas_max": 114240
+   },
+   "executeRecovery": {
+    "n": 1,
+    "gas_median": 79866,
+    "gas_max": 79866
+   },
+   "initiateRecovery": {
+    "n": 1,
+    "gas_median": 100209,
+    "gas_max": 100209
+   },
+   "lockAsset": {
+    "n": 3,
+    "gas_median": 30670,
+    "gas_max": 30670
+   },
+   "mint": {
+    "n": 4,
+    "gas_median": 94792,
+    "gas_max": 111904
+   },
+   "registerAsset": {
+    "n": 4,
+    "gas_median": 176612,
+    "gas_max": 193712
+   },
+   "registerIdentity": {
+    "n": 3,
+    "gas_median": 368109,
+    "gas_max": 368349
+   },
+   "scheduleS4Transfer": {
+    "n": 1,
+    "gas_median": 93256,
+    "gas_max": 93256
+   },
+   "suspend": {
+    "n": 4,
+    "gas_median": 38365,
+    "gas_max": 38365
+   },
+   "transferFrom (holder)": {
+    "n": 1,
+    "gas_median": 73083,
+    "gas_max": 73083
+   },
+   "unlockAsset": {
+    "n": 3,
+    "gas_median": 30678,
+    "gas_max": 30678
+   }
+  },
+  "deploy_gas": {
+   "deploy DIDRegistry": 2224746,
+   "deploy ScopedAccessControl": 1078726,
+   "deploy AssetRegistry": 1154338,
+   "deploy AssetNFT": 2568304,
+   "deploy AuditAnchor": 681091,
+   "grant DIDRegistry.REGISTRAR_ROLE": 51530,
+   "grant DIDRegistry.SUSPENDER_ROLE": 51530,
+   "grant AssetRegistry.MINTER_ROLE": 51530,
+   "grant AssetRegistry.LOCKER_ROLE": 51530,
+   "grant AssetNFT.MINTER_ROLE": 51535,
+   "grant AuditAnchor.SEALER_ROLE": 51443,
+   "set recovery timelocks": 35399,
+   "set S4 timelock": 29964
+  },
+  "refusal_reasons": {
+   "register alice twice": "already_registered",
+   "add a second operational wallet": "bad_tier",
+   "single-party key rotation": "rotation_requires_recovery",
+   "asset for a provisioned owner": "owner_inactive",
+   "asset with sensitivity 6": "bad_sensitivity",
+   "duplicate asset id": "asset_exists",
+   "new version while locked": "asset_locked",
+   "suspend twice": "bad_status",
+   "mint for an unregistered asset": "not_minter",
+   "mint the same token twice": "erc721_invalid_sender",
+   "transfer by a suspended holder": "inactive_identity",
+   "transfer of a locked asset": "asset_locked",
+   "transfer a soulbound token": "soulbound",
+   "S3 token on the standard path": "dual_control_required",
+   "holder signs with the operational key": "holder_not_escalation",
+   "custodian signature from another key": "custodian_mismatch",
+   "escalation key signs both parts": "custodian_mismatch",
+   "signatures for a different recipient": "holder_not_escalation",
+   "expired intent": "expired",
+   "dual control on a locked asset": "asset_locked",
+   "dual control for a suspended holder": "inactive_identity",
+   "replay the same intent": "replay",
+   "S4 execute without scheduling": "s4_timelock",
+   "S3 asset cannot use the S4 schedule": "not_dual_control",
+   "S4 execute before the timelock": "s4_timelock",
+   "recovery with one signature": "threshold_not_met",
+   "recovery with one signature repeated": "threshold_not_met",
+   "recovery signed by non-recovery keys": "threshold_not_met",
+   "recovery signed by another identity's recovery keys": "threshold_not_met",
+   "recovery execute before the timelock": "timelock_not_elapsed",
+   "recovery execute replayed": "unknown_recovery_tx",
+   "old recovery signatures reused": "threshold_not_met",
+   "membership against a seal that does not exist": "bad_proof",
+   "anchor the same root twice": "root_already_anchored",
+   "anchor an empty root": "empty_root",
+   "relayer adds a wallet": "access_control_unauthorized_account",
+   "relayer revokes a wallet": "access_control_unauthorized_account",
+   "relayer shortens recovery timelocks": "access_control_unauthorized_account",
+   "relayer shortens the S4 timelock": "access_control_unauthorized_account",
+   "relayer pauses the identity registry": "access_control_unauthorized_account",
+   "relayer pauses the asset registry": "access_control_unauthorized_account",
+   "relayer grants itself governance": "access_control_unauthorized_account",
+   "relayer grants itself the sealer admin": "access_control_unauthorized_account",
+   "relayer moves a holder's S2 token": "erc721_insufficient_approval",
+   "relayer moves an S3 token without signatures": "ecdsainvalid_signature",
+   "stranger registers an identity": "access_control_unauthorized_account",
+   "stranger suspends alice": "access_control_unauthorized_account",
+   "stranger anchors an asset": "access_control_unauthorized_account",
+   "stranger replaces a version head": "access_control_unauthorized_account",
+   "stranger locks an asset": "access_control_unauthorized_account",
+   "stranger mints a token": "access_control_unauthorized_account",
+   "stranger anchors a seal": "access_control_unauthorized_account"
+  }
+ },
+ "besu_qbft": {
+  "validators": 4,
+  "block_period_s": 1,
+  "client": "Hyperledger Besu (QBFT)",
+  "client_version": "besu/v25.12.0/linux-x86_64/openjdk-java-21",
+  "validator_set_size": 4,
+  "scenario": {
+   "steps": 88,
+   "accepted": 36,
+   "refused": 52,
+   "state_checks": 46,
+   "agrees_with_mirror": true,
+   "authority_steps_refused": 17,
+   "authority_steps": 17,
+   "elapsed_s": 49.3,
+   "gas_by_call": {
+    "activate": {
+     "n": 2,
+     "gas_median": 38356,
+     "gas_max": 38356
+    },
+    "activateFromSuspension": {
+     "n": 4,
+     "gas_median": 38376,
+     "gas_max": 38376
+    },
+    "addVersion": {
+     "n": 1,
+     "gas_median": 36392,
+     "gas_max": 36392
+    },
+    "addWallet": {
+     "n": 1,
+     "gas_median": 75869,
+     "gas_max": 75869
+    },
+    "anchorSeal": {
+     "n": 2,
+     "gas_median": 143379,
+     "gas_max": 145913
+    },
+    "executeDualControlTransfer": {
+     "n": 2,
+     "gas_median": 113118,
+     "gas_max": 114240
+    },
+    "executeRecovery": {
+     "n": 1,
+     "gas_median": 79866,
+     "gas_max": 79866
+    },
+    "initiateRecovery": {
+     "n": 1,
+     "gas_median": 100197,
+     "gas_max": 100197
+    },
+    "lockAsset": {
+     "n": 3,
+     "gas_median": 30670,
+     "gas_max": 30670
+    },
+    "mint": {
+     "n": 4,
+     "gas_median": 94792,
+     "gas_max": 111904
+    },
+    "registerAsset": {
+     "n": 4,
+     "gas_median": 176612,
+     "gas_max": 193712
+    },
+    "registerIdentity": {
+     "n": 3,
+     "gas_median": 368109,
+     "gas_max": 368349
+    },
+    "scheduleS4Transfer": {
+     "n": 1,
+     "gas_median": 93256,
+     "gas_max": 93256
+    },
+    "suspend": {
+     "n": 4,
+     "gas_median": 38365,
+     "gas_max": 38365
+    },
+    "transferFrom (holder)": {
+     "n": 1,
+     "gas_median": 73083,
+     "gas_max": 73083
+    },
+    "unlockAsset": {
+     "n": 3,
+     "gas_median": 30678,
+     "gas_max": 30678
+    }
+   },
+   "tx_confirmation": {
+    "n": 37,
+    "median_s": 0.901,
+    "p95_s": 1.015,
+    "max_s": 1.066
+   },
+   "transactions": [
+    {
+     "call": "registerIdentity",
+     "gas_used": 368349,
+     "block": 17,
+     "confirmation_s": 0.932
+    },
+    {
+     "call": "activate",
+     "gas_used": 38356,
+     "block": 18,
+     "confirmation_s": 0.804
+    },
+    {
+     "call": "registerIdentity",
+     "gas_used": 368109,
+     "block": 19,
+     "confirmation_s": 1.004
+    },
+    {
+     "call": "activate",
+     "gas_used": 38356,
+     "block": 20,
+     "confirmation_s": 0.831
+    },
+    {
+     "call": "registerIdentity",
+     "gas_used": 368109,
+     "block": 21,
+     "confirmation_s": 0.903
+    },
+    {
+     "call": "addWallet",
+     "gas_used": 75869,
+     "block": 22,
+     "confirmation_s": 0.88
+    },
+    {
+     "call": "registerAsset",
+     "gas_used": 193712,
+     "block": 23,
+     "confirmation_s": 0.907
+    },
+    {
+     "call": "lockAsset",
+     "gas_used": 30670,
+     "block": 24,
+     "confirmation_s": 0.739
+    },
+    {
+     "call": "unlockAsset",
+     "gas_used": 30678,
+     "block": 25,
+     "confirmation_s": 0.929
+    },
+    {
+     "call": "addVersion",
+     "gas_used": 36392,
+     "block": 26,
+     "confirmation_s": 0.994
+    },
+    {
+     "call": "suspend",
+     "gas_used": 38365,
+     "block": 27,
+     "confirmation_s": 0.698
+    },
+    {
+     "call": "activateFromSuspension",
+     "gas_used": 38376,
+     "block": 28,
+     "confirmation_s": 0.877
+    },
+    {
+     "call": "mint",
+     "gas_used": 91992,
+     "block": 29,
+     "confirmation_s": 0.968
+    },
+    {
+     "call": "transferFrom (holder)",
+     "gas_used": 73083,
+     "block": 30,
+     "confirmation_s": 0.819
+    },
+    {
+     "call": "suspend",
+     "gas_used": 38365,
+     "block": 31,
+     "confirmation_s": 1.015
+    },
+    {
+     "call": "activateFromSuspension",
+     "gas_used": 38376,
+     "block": 32,
+     "confirmation_s": 0.817
+    },
+    {
+     "call": "lockAsset",
+     "gas_used": 30670,
+     "block": 33,
+     "confirmation_s": 0.925
+    },
+    {
+     "call": "unlockAsset",
+     "gas_used": 30678,
+     "block": 34,
+     "confirmation_s": 0.942
+    },
+    {
+     "call": "registerAsset",
+     "gas_used": 176612,
+     "block": 35,
+     "confirmation_s": 0.926
+    },
+    {
+     "call": "mint",
+     "gas_used": 111904,
+     "block": 36,
+     "confirmation_s": 1.066
+    },
+    {
+     "call": "registerAsset",
+     "gas_used": 176612,
+     "block": 37,
+     "confirmation_s": 0.796
+    },
+    {
+     "call": "mint",
+     "gas_used": 94792,
+     "block": 38,
+     "confirmation_s": 0.955
+    },
+    {
+     "call": "lockAsset",
+     "gas_used": 30670,
+     "block": 39,
+     "confirmation_s": 0.748
+    },
+    {
+     "call": "unlockAsset",
+     "gas_used": 30678,
+     "block": 40,
+     "confirmation_s": 0.832
+    },
+    {
+     "call": "suspend",
+     "gas_used": 38365,
+     "block": 41,
+     "confirmation_s": 0.943
+    },
+    {
+     "call": "activateFromSuspension",
+     "gas_used": 38376,
+     "block": 42,
+     "confirmation_s": 1.007
+    },
+    {
+     "call": "executeDualControlTransfer",
+     "gas_used": 111996,
+     "block": 43,
+     "confirmation_s": 1.031
+    },
+    {
+     "call": "registerAsset",
+     "gas_used": 176612,
+     "block": 44,
+     "confirmation_s": 0.837
+    },
+    {
+     "call": "mint",
+     "gas_used": 94792,
+     "block": 45,
+     "confirmation_s": 0.901
+    },
+    {
+     "call": "scheduleS4Transfer",
+     "gas_used": 93256,
+     "block": 46,
+     "confirmation_s": 0.881
+    },
+    {
+     "call": "executeDualControlTransfer",
+     "gas_used": 114240,
+     "block": 53,
+     "confirmation_s": 0.93
+    },
+    {
+     "call": "suspend",
+     "gas_used": 38365,
+     "block": 54,
+     "confirmation_s": 0.82
+    },
+    {
+     "call": "initiateRecovery",
+     "gas_used": 100197,
+     "block": 55,
+     "confirmation_s": 0.783
+    },
+    {
+     "call": "executeRecovery",
+     "gas_used": 79866,
+     "block": 62,
+     "confirmation_s": 0.858
+    },
+    {
+     "call": "activateFromSuspension",
+     "gas_used": 38376,
+     "block": 63,
+     "confirmation_s": 0.868
+    },
+    {
+     "call": "anchorSeal",
+     "gas_used": 140846,
+     "block": 64,
+     "confirmation_s": 0.909
+    },
+    {
+     "call": "anchorSeal",
+     "gas_used": 145913,
+     "block": 65,
+     "confirmation_s": 0.873
+    }
+   ]
+  },
+  "deploy_gas": {
+   "deploy DIDRegistry": 2224746,
+   "deploy ScopedAccessControl": 1078726,
+   "deploy AssetRegistry": 1154338,
+   "deploy AssetNFT": 2568304,
+   "deploy AuditAnchor": 681091,
+   "grant DIDRegistry.REGISTRAR_ROLE": 51530,
+   "grant DIDRegistry.SUSPENDER_ROLE": 51530,
+   "grant AssetRegistry.MINTER_ROLE": 51530,
+   "grant AssetRegistry.LOCKER_ROLE": 51530,
+   "grant AssetNFT.MINTER_ROLE": 51535,
+   "grant AuditAnchor.SEALER_ROLE": 51443,
+   "set recovery timelocks": 35399,
+   "set S4 timelock": 29964
+  },
+  "seal_all_validators": {
+   "batches": 10,
+   "events_per_batch": 500,
+   "median_s": 0.949,
+   "p95_s": 1.048,
+   "max_s": 1.048
+  },
+  "seal_gas_500_events": 145937,
+  "all_validators_agree": {
+   "nodes_compared": 4,
+   "identical_state": true,
+   "seals_compared": 13
+  },
+  "membership_proof_verified_on_every_validator": true,
+  "faults": {
+   "one_of_four_stopped": {
+    "batches": 5,
+    "events_per_batch": 100,
+    "median_s": 1.004,
+    "p95_s": 4.93,
+    "max_s": 4.93,
+    "running": 3,
+    "outcome": "sealing continues"
+   },
+   "two_of_four_stopped": {
+    "running": 2,
+    "block_production_stalled": true,
+    "seal_attempt": "TimeExhausted",
+    "seal_attempt_wait_s": 10.1,
+    "local_seals_unchanged": true,
+    "events_still_unsealed": true,
+    "reads_still_verify": true,
+    "membership_still_verifies": true
+   },
+   "validators_restarted": {
+    "blocks_resumed_after_s": 73.7,
+    "pending_seal_confirmed": true,
+    "sealed_the_same_batch": true,
+    "adopted_delayed_transaction": true,
+    "log_reconciles_with_anchors": true,
+    "next_batch_sealed": true
+   },
+   "service_rpc_node_stopped": {
+    "running": 3,
+    "request_through_dead_node": "failed (ConnectionError)",
+    "verify_after_failover": true,
+    "seal_after_failover": true,
+    "log_reconciles_with_anchors": true,
+    "state_identical_after_rejoin": {
+     "nodes_compared": 4,
+     "identical_state": true
+    }
+   }
+  },
+  "final_block_height": 104,
+  "anchored_seals": 21
+ },
+ "elapsed_s": 267.0
+}

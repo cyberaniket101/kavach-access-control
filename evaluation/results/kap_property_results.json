@@ -1,0 +1,38 @@
+{
+ "cases": 20000,
+ "risk_values_per_case": 101,
+ "decisions_checked": 2020000,
+ "cases_policy_permitted": 10699,
+ "violations": {
+  "P1": 0,
+  "P2": 0,
+  "P3": 0,
+  "P4": 0
+ },
+ "elapsed_s": 5.46,
+ "mutations_detected": {
+  "table_row_relaxed_at_critical": true,
+  "policy_stage_skipped": true,
+  "hard_gates_skipped": true
+ },
+ "mutation_violation_counts": {
+  "table_row_relaxed_at_critical": {
+   "P1": 0,
+   "P2": 0,
+   "P3": 280,
+   "P4": 0
+  },
+  "policy_stage_skipped": {
+   "P1": 13390,
+   "P2": 13390,
+   "P3": 0,
+   "P4": 0
+  },
+  "hard_gates_skipped": {
+   "P1": 13395,
+   "P2": 13395,
+   "P3": 0,
+   "P4": 0
+  }
+ }
+}
