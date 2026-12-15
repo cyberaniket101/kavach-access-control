@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contracts - Foundry
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: contracts
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Install contract libraries
+        run: forge install --no-git foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v5.1.0
+      - name: Build
+        run: forge build
+      - name: Test (unit, fuzz and invariant)
+        run: forge test -vv
+
+  backend:
+    name: Backend - Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: foundry-rs/foundry-toolchain@v1
+      - name: Build contracts (the end-to-end tests deploy them to anvil)
+        working-directory: contracts
+        run: |
+          forge install --no-git foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts@v5.1.0
+          forge build
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Test (unit, property and end-to-end on anvil)
+        working-directory: backend
+        run: python -m pytest -q
+
+  paper:
+    name: Paper numbers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install dependencies
+        run: pip install -r backend/requirements.txt
+      - name: Re-run the decision-invariant property test (2.02M decisions)
+        working-directory: evaluation
+        run: |
+          cp results/kap_property_results.json /tmp/reported.json
+          python run_kap_property.py > /dev/null
+          python - <<'PY'
+          import json
+          new = json.load(open("results/kap_property_results.json"))
+          old = json.load(open("/tmp/reported.json"))
+          assert all(v == 0 for v in new["violations"].values()), new["violations"]
+          for k in ("decisions_checked", "cases_policy_permitted", "mutation_violation_counts"):
+              assert new[k] == old[k], k
+          print("property test reproduces the reported result")
+          PY
+      - name: Check every number quoted in the paper against the result files
+        working-directory: evaluation
+        run: python check_paper_numbers.py ../paper/kavach.tex
