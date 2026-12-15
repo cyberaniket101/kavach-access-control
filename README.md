@@ -74,6 +74,19 @@ flowchart LR
     QIL -->|"H3 anchor per version"| C
     LOG -->|"Merkle root per batch"| C
     DRISHTI -.->|"reads"| LOG
+
+    classDef user fill:#111827,stroke:#9ca3af,color:#ffffff
+    classDef advisory fill:#0f766e,stroke:#5eead4,color:#ffffff,stroke-dasharray:5 3
+    classDef decision fill:#1d4ed8,stroke:#93c5fd,color:#ffffff
+    classDef evidence fill:#334155,stroke:#60a5fa,color:#ffffff
+    classDef authority fill:#312e81,stroke:#a5b4fc,color:#ffffff
+    class U user
+    class NETRA,DRISHTI advisory
+    class KAP decision
+    class QIL,LOG evidence
+    class C authority
+    style ADV fill:transparent,stroke:#5eead4,stroke-dasharray:5 3
+    style CHAIN fill:transparent,stroke:#a5b4fc
 ```
 
 - **KAP** checks session, identity status and policy first. Only a request that policy already
